@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Full source SHA on the selected branch (defaults to its tip)
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify search and fetch on JXlan
+    if: github.repository == 'JUXON-AI/search-x'
+    runs-on:
+      group: JXlan Trusted
+      labels: jxlan-ci
+    timeout-minutes: 45
+    env:
+      GOPROXY: https://goproxy.cn,direct
+      GOSUMDB: sum.golang.google.cn
+      GOMODCACHE: /home/zoe/actions-runner/_toolcache/go-mod
+      GOCACHE: /home/zoe/actions-runner/_toolcache/go-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a source commit reachable from the trusted branch
+        env:
+          SOURCE_SHA: ${{ inputs.ref || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          git checkout --detach "$SOURCE_SHA"
+      - name: Check workflow and image contracts
+        run: |
+          /home/zoe/actions-runner/_toolcache/bin/actionlint -config-file .github/actionlint.yaml
+          ./scripts/test-publish.sh
+      - name: Test, race, vet and build all modules
+        run: |
+          set -euo pipefail
+          export GOTMPDIR="$RUNNER_TEMP"
+          go version
+          for module in runtime websearch webfetch; do
+            (cd "$module" && go mod verify)
+          done
+          make check
+          git diff --exit-code -- go.work go.work.sum '*/go.mod' '*/go.sum'
