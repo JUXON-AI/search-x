@@ -19,6 +19,6 @@ concurrency:
 jobs:
   verify:
     if: github.repository == 'JUXON-AI/search-x'
-    uses: JUXON-AI/search-x/.github/workflows/ci-runner.yml@c47706f45f18acc3b6ebf36d0a593ef8989f51b3
+    uses: JUXON-AI/search-x/.github/workflows/ci-runner.yml@main
     with:
       ref: ${{ inputs.ref || github.sha }}
