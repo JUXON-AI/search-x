@@ -3,6 +3,10 @@
 # Docker driver so BuildKit does not re-resolve an ACR digest on a cache hit.
 set -euo pipefail
 dockerfile=${1:?expected Dockerfile}
+# Some runners select an isolated docker-container builder by default.
+# Verify the local driver explicitly before preparing names only it can see.
+driver=$(docker buildx inspect default | awk '$1=="Driver:" { print $2 }')
+[[ "$driver" == docker ]] || { echo 'Docker Engine builder required for local bases' >&2; exit 1; }
 platform=linux/amd64
 for name in BUILDER_BASE RUNTIME_BASE; do
   base=$(awk -v prefix="$name=" '$1=="ARG" && index($2,prefix)==1 {print substr($2,length(prefix)+1)}' "$dockerfile")
