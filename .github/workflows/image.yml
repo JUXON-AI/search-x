@@ -1,0 +1,76 @@
+name: Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Full source SHA reachable from main
+        required: true
+        type: string
+      publish:
+        description: Publish both verified images to ACR
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: search-x-image-${{ inputs.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'JUXON-AI/search-x' && github.ref == 'refs/heads/main'
+    uses: JUXON-AI/search-x/.github/workflows/ci-runner.yml@main
+    with:
+      ref: ${{ inputs.ref }}
+
+  image:
+    needs: verify
+    runs-on:
+      group: JXlan Public Main
+      labels: docker
+    timeout-minutes: 60
+    env:
+      SOURCE_SHA: ${{ inputs.ref }}
+      REGISTRY: registry.cn-hangzhou.aliyuncs.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Check source and shared pinned bases
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" == "$(git rev-parse HEAD)" ]]
+          diff <(grep '^ARG .*_BASE=' websearch/Dockerfile) <(grep '^ARG .*_BASE=' webfetch/Dockerfile)
+      - name: Log in to ACR
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+        uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      - name: Prepare cached bases
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+        run: ./scripts/prepare-bases.sh websearch/Dockerfile
+      - name: Build both images before publishing either
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+        run: |
+          set -euo pipefail
+          for service in websearch webfetch; do
+            docker build --platform linux/amd64 --provenance=false --pull=false \
+              --build-arg BUILDER_BASE --build-arg RUNTIME_BASE \
+              --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+              -f "$service/Dockerfile" -t "$REGISTRY/skfskf/$service-api:sha-$SOURCE_SHA" .
+          done
+      - name: Publish pair and verify both registry digests
+        if: inputs.publish
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+        run: ./scripts/publish.sh
