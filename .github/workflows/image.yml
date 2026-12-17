@@ -64,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           for service in websearch webfetch; do
-            docker build --platform linux/amd64 --provenance=false --pull=false \
+            docker build --builder default --platform linux/amd64 --provenance=false --pull=false \
               --build-arg BUILDER_BASE --build-arg RUNTIME_BASE \
               --label "org.opencontainers.image.revision=$SOURCE_SHA" \
               -f "$service/Dockerfile" -t "$REGISTRY/skfskf/$service-api:sha-$SOURCE_SHA" .
