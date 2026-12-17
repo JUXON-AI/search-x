@@ -35,6 +35,7 @@ type Config struct {
 
 type Client struct {
 	config        Config
+	cancel        context.CancelFunc
 	allocatorCtx  context.Context
 	allocatorStop context.CancelFunc
 	browserCtx    context.Context
@@ -76,10 +77,12 @@ func New(config Config) (*Client, error) {
 	if config.ExecPath != "" {
 		opts = append(opts, chromedp.ExecPath(config.ExecPath))
 	}
-	allocatorCtx, allocatorStop := chromedp.NewExecAllocator(context.Background(), opts...)
+	lifetime, cancel := context.WithCancel(context.Background())
+	allocatorCtx, allocatorStop := chromedp.NewExecAllocator(lifetime, opts...)
 	browserCtx, browserStop := chromedp.NewContext(allocatorCtx)
 	return &Client{
 		config:        config,
+		cancel:        cancel,
 		allocatorCtx:  allocatorCtx,
 		allocatorStop: allocatorStop,
 		browserCtx:    browserCtx,
@@ -225,6 +228,9 @@ func toBrandVersions(brands []headerprofile.BrandVersion) []*emulation.UserAgent
 func (c *Client) ensureBrowser() error {
 	c.browserInitMu.Lock()
 	defer c.browserInitMu.Unlock()
+	if err := c.browserCtx.Err(); err != nil {
+		return err
+	}
 	if c.browserReady {
 		return nil
 	}
@@ -232,6 +238,12 @@ func (c *Client) ensureBrowser() error {
 		return fmt.Errorf("chromedp browser initializer is nil")
 	}
 	if err := c.browserInit(c.browserCtx); err != nil {
+		// A failed Chrome process closes the root context's allocation channel.
+		// Stop and replace it before a waiting request tries the next launch.
+		if c.allocatorCtx.Err() == nil {
+			c.browserStop()
+			c.browserCtx, c.browserStop = chromedp.NewContext(c.allocatorCtx)
+		}
 		return err
 	}
 	c.browserReady = true
@@ -266,6 +278,10 @@ func (c *Client) captureScreenshot(ctx context.Context, response *transport.Resp
 
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
+		// Interrupt an in-flight launch before waiting for its initialization lock.
+		c.cancel()
+		c.browserInitMu.Lock()
+		defer c.browserInitMu.Unlock()
 		c.browserStop()
 		c.allocatorStop()
 	})
