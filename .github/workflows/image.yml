@@ -23,14 +23,14 @@ concurrency:
 jobs:
   verify:
     if: github.repository == 'JUXON-AI/search-x' && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/ci.yml
+    uses: JUXON-AI/search-x/.github/workflows/ci-runner.yml@main
     with:
       ref: ${{ inputs.ref }}
 
   image:
     needs: verify
     runs-on:
-      group: JXlan Trusted
+      group: JXlan Public Main
       labels: docker
     timeout-minutes: 60
     env:
